@@ -11,6 +11,8 @@ def render_engines(spec, preference):
     kind = spec["kind"]
     if preference == "기본 벡터" or kind == "monte-carlo-pi":
         return ()
+    if kind == "statistics" and spec.get("topic") == "cauchy":
+        return ("matplotlib",)
     if kind == "statistics":
         return ("manim", "matplotlib") if preference == "Manim 우선" else ("matplotlib", "manim")
     if kind == "curve":

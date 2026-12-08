@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 from shorts_fonts import FAMILY, FONT_NAMES, find_font_directory
 from shorts_math import geometry_mark_paths, geometry_points_for, mathtext_formula, parallelogram_marks, parallelogram_points
-from shorts_statistics import STAT_COLORS, chart_frame, paced_phase, previous_histogram, progressive_count, running_frame, sample_example_frame, statistics_camera, statistics_motion
+from shorts_statistics import STAT_COLORS, chart_frame, comparison_frame, paced_phase, previous_histogram, progressive_count, running_frame, sample_example_frame, statistics_camera, statistics_motion
 from shorts_timing import stage_speech_phase
 
 
@@ -729,7 +729,73 @@ def render_matplotlib(spec, output, horizontal, duration, animate):
         plt.close(fig)
 
 
+
+def render_distribution_comparison(spec, output, horizontal, duration, animate):
+    from bisect import bisect_right
+    from matplotlib import pyplot as plt, rc_context
+    from matplotlib.animation import FFMpegWriter
+    from matplotlib.font_manager import FontProperties
+    import shutil
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    figure = plt.figure(figsize=(9.6, 5.4) if horizontal else (5.4, 9.6), dpi=100, facecolor=BACKGROUND)
+    fonts = find_font_directory()
+    font = FontProperties(fname=str(fonts / FONT_NAMES[0])) if fonts else FontProperties(family="Malgun Gothic")
+    curves = []
+    markers = []
+    panels = []
+    for left, role, name in ((.105, "sample", "정규분포"), (.555, "estimate", "코시분포")):
+        axes = figure.add_axes([left, .415, .36, .29], facecolor=BACKGROUND)
+        axes.grid(color=GRID)
+        axes.tick_params(colors=GUIDE, labelsize=10)
+        for edge in axes.spines.values():
+            edge.set_color(GUIDE)
+        panels.append(axes)
+        color = STAT_COLORS[role]
+        figure.text(left+.18, .739, name, ha="center", color=color, fontproperties=font, fontsize=16)
+        line, = axes.plot([], [], color=color, linewidth=2.5)
+        dot, = axes.plot([], [], "o", color=color, markersize=4)
+        curves.append(line)
+        markers.append(dot)
+    axis_label = figure.text(.525, .355, "", color=GUIDE, ha="center", fontproperties=font, fontsize=13)
+    label = figure.text(.525, .311, "", color=FOREGROUND, ha="center", fontproperties=font, fontsize=16)
+    starts = spec["step_times"]
+    ends = [*starts[1:], duration]
+    changed = -1
+    fps = 24
+    writer = FFMpegWriter(fps=fps, codec="libx264", extra_args=["-preset", "veryfast", "-pix_fmt", "yuv420p"])
+    try:
+        with rc_context({"animation.ffmpeg_path": ffmpeg}), writer.saving(figure, str(output), 100):
+            for frame in range(math.ceil(duration*fps)):
+                now = frame/fps
+                index = max(0, bisect_right(starts, now)-1)
+                stage = spec["stages"][index]
+                if changed != index:
+                    ticks, names = zip(*stage["ticks"])
+                    for axes in panels:
+                        axes.set(xlim=stage["range"][0], ylim=stage["range"][1])
+                        axes.set_xticks(ticks, names, fontproperties=font, fontsize=10)
+                    axis_label.set_text(stage["axis"])
+                    changed = index
+                phase = stage_speech_phase(spec, index, now-starts[index], ends[index]-starts[index])
+                series, caption = comparison_frame(spec, index, phase, animate)
+                for curve, dot, points in zip(curves, markers, series):
+                    curve.set_data(*zip(*points))
+                    x, y = points[-1]
+                    dot.set_data([x], [y])
+                    dot.set_visible("comparison_counts" in stage)
+                label.set_text(caption)
+                writer.grab_frame()
+    finally:
+        plt.close(figure)
+
+
 def render_statistics_plot(spec, output, horizontal, duration, animate):
+    if spec.get("topic") == "cauchy":
+        return render_distribution_comparison(spec, output, horizontal, duration, animate)
     from bisect import bisect_right
     from matplotlib import pyplot as plt, rc_context
     from matplotlib.animation import FFMpegWriter

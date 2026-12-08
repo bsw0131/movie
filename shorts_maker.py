@@ -28,7 +28,7 @@ from shorts_math import LATEX_BLOCK, VISUAL_NAMES, geometry_mark_paths, geometry
 from shorts_fonts import FAMILY as TEXT_FAMILY, FONT_NAMES, find_font_directory
 from shorts_verify import MathVerificationError, math_sensitive, validate_text, validate_visual, verify_same_geometry, verify_same_graph
 from shorts_repair import monte_carlo_points, repair_script
-from shorts_statistics import PACE_OPTIONS, STAT_COLORS, chart_frame, paced_phase, previous_histogram, progressive_count, running_frame, sample_example_frame, statistics_conclusion, statistics_hook, statistics_motion, validate_statistics_scene
+from shorts_statistics import PACE_OPTIONS, STAT_COLORS, chart_frame, comparison_frame, paced_phase, previous_histogram, progressive_count, running_frame, sample_example_frame, statistics_conclusion, statistics_hook, statistics_motion, validate_statistics_scene
 from shorts_engine_tools import geogebra_commands, render_engines, rsa_visual, solved_equation
 
 
@@ -859,6 +859,44 @@ def write_card(path, card, frames, motion, *, heading=None, focus_at=None, step_
             if paths:
                 draw(" ".join(paths), statistics_color("sample" if index == 0 else "estimate"), end=stop)
         text(300 if series else 395, 53, caption, color=PAPER_WHITE, end=stop, fade_in=False)
+    elif variant == "statistics" and lines.get("topic") == "cauchy":
+        index = lines["stage"]
+        stage = lines["stages"][index]
+        (xmin, xmax), (ymin, ymax) = stage["range"]
+        top, bottom = 565, 1070
+        panels = ((135, 495), (600, 960))
+
+        def point(panel, x, y):
+            left, right = panel
+            return (left+(x-xmin)/(xmax-xmin)*(right-left),
+                    bottom-(y-ymin)/(ymax-ymin)*(bottom-top))
+
+        colors = (statistics_color("sample"), statistics_color("estimate"))
+        for panel, label, color in zip(panels, ("정규분포", "코시분포"), colors):
+            left, right = panel
+            for i in range(5):
+                value = ymin+(ymax-ymin)*i/4
+                _, y = point(panel, xmin, value)
+                draw(rectangle(left, y, right, y+2), CHART_GRID)
+                text(round(y), 30, f"{value:.2g}", x=left-39, color=MUTED_LABEL, fade_in=False)
+            for value, tick in stage["ticks"]:
+                x, _ = point(panel, value, ymin)
+                text(bottom+45, 31, tick, x=round(x), color=MUTED_LABEL, fade_in=False)
+            text(top-54, 48, label, x=(left+right)//2, color=color, fade_in=False)
+        text(bottom+100, 44, stage["axis"], color=MUTED_LABEL, fade_in=False)
+        steps = min(80, frames) if motion and stage.get("comparison_counts") else 1
+        for i in range(steps):
+            start, end = i*frames//steps, (i+1)*frames//steps
+            phase = speech_phase(speech, start/FPS, max(1, frames-1)/FPS)
+            series, label = comparison_frame(lines, index, phase, motion)
+            for panel, trace, color in zip(panels, series, colors):
+                paths = [pencil_outline([point(panel, *a), point(panel, *b)], 5) for a, b in zip(trace, trace[1:]) if a != b]
+                if paths:
+                    draw(" ".join(paths), color, start=start, end=end)
+                if stage.get("comparison_counts"):
+                    x, y = point(panel, *trace[-1])
+                    draw(rectangle(x-5, y-5, x+5, y+5), color, start=start, end=end)
+            text(bottom+155, 45, label, start=start, end=end, fade_in=False)
     elif variant == "statistics":
         stage = lines["stages"][lines["stage"]]
         xmin, xmax = lines["x"]
@@ -1816,6 +1854,14 @@ def structured_scene_layout(proof, seconds, source_script):
 
 def planned_display_passages(script, proof, *, with_voice=False):
     passages, specs = proof
+    if specs and all(spec.get("topic") == "cauchy" for spec in specs):
+        paragraphs = re.split(r"\n\s*\n", script.strip())
+        draw_at = next((i for i, p in enumerate(paragraphs) if i and re.search(r"평균을\s*선|누적\s*평균|지금까지의\s*평균", p)), None)
+        result_at = next((i for i, p in enumerate(paragraphs) if draw_at is not None and i > draw_at
+                          and re.search(r"몇\s*개를\s*뽑든|같은\s*코시\s*분포|표본\s*크기와", p)), None)
+        if result_at is not None:
+            return ["\n".join(part) for part in (paragraphs[:draw_at], paragraphs[draw_at:result_at], paragraphs[result_at:])]
+        return narrated_stage_passages(script, passages)
     clt = all(spec.get("topic") == "clt" for spec in specs)
     if clt:
         try:

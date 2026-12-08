@@ -277,7 +277,9 @@ def repair_script(script, *, title=""):
     related_clt = (distinct_statistics <= {"clt", "distribution"}
                    and topic_for(title + "\n" + script) == "clt"
                    and bool(re.search(r"표본|뽑|평균", script)))
-    if len(blocks) > 1 and ((len(distinct_statistics) > 1 and not related_clt) or (any(
+    related_cauchy = (topic_for(script) == "cauchy"
+                      and distinct_statistics <= {"cauchy", "clt", "distribution"})
+    if len(blocks) > 1 and ((len(distinct_statistics) > 1 and not (related_clt or related_cauchy)) or (any(
             is_monte_carlo_pi(block) or topic_for(block) or "평행사변형" in block for block in blocks) and any(
             re.search(r"(?<![A-Za-z])RSA(?![A-Za-z])|피타고라스|일차방정식|함수\s*그래프", block, re.IGNORECASE)
             for block in blocks))):
@@ -297,6 +299,9 @@ def repair_script(script, *, title=""):
         plan = planner(script, title=title) if planner is statistics_plan else planner(script)
         if plan:
             text, passages, specs = plan
+            if planner is statistics_plan and specs[0].get("topic") == "cauchy":
+                validate_text(script)
+                text = script
             return text, [note], (passages, specs)
     try:
         validate_text(script)

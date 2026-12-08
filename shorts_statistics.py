@@ -19,7 +19,7 @@ def validate_statistics_scene(spec):
         raise ValueError("통계 그래프의 축 범위가 올바르지 않습니다.")
     index = spec["stage"]
     stage = spec["stages"][index]
-    for series in (stage["points"], *stage.get("series_histograms", ())):
+    for series in (stage["points"], *stage.get("series_histograms", ()), *stage.get("comparison", ())):
         if not series or any(not math.isfinite(x) or not math.isfinite(y) or x < xmin-1e-9
                              or x > xmax+1e-9 or y < ymin-1e-9 for x, y in series):
             raise ValueError("통계 장면에 유효하지 않은 좌표가 있습니다.")
@@ -41,6 +41,8 @@ def validate_statistics_scene(spec):
 def statistics_hook(spec):
     """Preview computed outcomes without changing the narration or experiment clock."""
     stages = spec["stages"]
+    if spec["topic"] == "cauchy":
+        return "백만 번 뽑으면 평균은 안정될까?", stages[-1]["comparison"]
     if spec["topic"] == "clt":
         return "한쪽으로 쏠린 값 → 평균을 모으면?", [stages[0]["points"], stages[-1]["points"]]
     if spec["topic"] == "descriptive":
@@ -69,6 +71,8 @@ def statistics_camera(spec, index, phase, animate):
 
 def statistics_conclusion(spec):
     topic = spec["topic"]
+    if topic == "cauchy":
+        return "코시분포의 표본평균도 같은 코시분포"
     if topic == "clt":
         return "원래 분포는 그대로 · 평균의 분포가 달라집니다"
     if topic == "descriptive":
@@ -102,6 +106,8 @@ def statistics_motion(spec, index, phase, animate):
     return {"kind": "reveal", "progress": smooth_progress(phase)}
 
 def topic_for(text):
+    if re.search(r"코시\s*분포|\bCauchy\b", text, re.I):
+        return "cauchy"
     skewed = re.search(r"한쪽|쏠리|쏠린|치우|꼬리|지수\s*분포", text)
     bell = re.search(r"종\s*모양|정규\s*분포", text)
     standalone_hook = (re.search(r"바뀔|바뀌|될\s*수", text)
@@ -459,11 +465,71 @@ def descriptives(text):
             "axis_label": "작은 값부터 정렬한 자료", "stages": stages, "engine": "유리수 정확 계산"}, narration
 
 
+
+def cauchy_experiment():
+    """Compare standard populations and averages of independent draws at the same counts."""
+    total = 1_000_000
+    checkpoints = set(range(1, 21)) | {round(total**(i/280)) for i in range(281)}
+    try:
+        import numpy as np
+    except ImportError:
+        engine = "Python"
+        def running(seed, draw):
+            rng = random.Random(seed)
+            return list(accumulate(draw(rng) for _ in range(total)))
+        normal = running(2026, lambda rng: rng.gauss(0, 1))
+        cauchy = running(2028, lambda rng: math.tan(math.pi*(rng.random()-.5)))
+        extreme = max(range(100, total), key=lambda i: abs(cauchy[i]-cauchy[i-1])/(i+1))
+    else:
+        engine = "NumPy"
+        normal = np.cumsum(np.random.default_rng(2026).standard_normal(total))
+        cauchy_draws = np.random.default_rng(2028).standard_cauchy(total)
+        cauchy = np.cumsum(cauchy_draws)
+        extreme = 100 + int(np.argmax(np.abs(cauchy_draws[100:])/np.arange(101, total+1)))
+    checkpoints.update(range(extreme, min(total, extreme+2)+1))
+    counts = sorted(checkpoints)
+    traces = [[(math.log10(n), float(series[n-1])/n) for n in counts] for series in (normal, cauchy)]
+    grid = [i/10 for i in range(-50, 51)]
+    densities = [[(x, density(x)) for x in grid]
+                 for density in (normal_density, lambda x: 1/(math.pi*(1+x*x)))]
+    bound = max(1, math.ceil(max(abs(y) for trace in traces for _, y in trace)))
+    # Check the computed endpoint and use the standard Cauchy characteristic function:
+    # log(phi(t/n)**n) = n * (-abs(t/n)) = -abs(t).
+    for series, trace in zip((normal, cauchy), traces):
+        if not math.isclose(trace[-1][1], float(series[-1])/total, abs_tol=1e-12):
+            raise ValueError("누적 평균과 최종 계산값이 일치하지 않습니다.")
+    if not all(math.isclose(-n*abs(1.25/n), -1.25) for n in (1, 30, total)):
+        raise ValueError("코시분포 표본평균의 분포 관계를 확인할 수 없습니다.")
+    density_stage = {"points": densities[0], "comparison": densities,
+                     "range": ((-5, 5), (0, .45)), "ticks": [(-5, "-5"), (0, "0"), (5, "5")],
+                     "axis": "뽑힌 숫자", "caption": "두 분포의 확률밀도"}
+    trace_stage = {"points": traces[0], "comparison": traces,
+                   "range": ((0, 6), (-bound, bound)), "ticks": [(0, "1"), (2, "100"), (4, "1만"), (6, "100만")],
+                   "axis": "뽑은 개수 (로그 눈금)", "caption": "지금까지 뽑은 값의 평균"}
+    narration = ["표준정규분포와 표준 코시분포의 확률밀도를 비교합니다.",
+                 "두 분포에서 독립적으로 표본을 뽑으며 누적 평균을 비교합니다.",
+                 "코시분포의 표본평균은 표본 크기와 관계없이 원래와 같은 분포를 따릅니다."]
+    stages = [density_stage, {**trace_stage, "comparison_counts": counts}, trace_stage]
+    return {"x": (-5, 6), "y": (-bound, bound), "axis_label": "", "view": "line",
+            "continuous": True, "stages": stages, "engine": engine}, narration
+
+
+def comparison_frame(spec, index, phase, animate):
+    stage = spec["stages"][index]
+    counts = stage.get("comparison_counts")
+    if not counts:
+        return stage["comparison"], stage["caption"]
+    phase = paced_phase(spec, index, phase)
+    count = progressive_count(1, counts[-1], phase, animate)
+    end = bisect_right(counts, count)
+    return [series[:end] for series in stage["comparison"]], f"{counts[end-1]:,}개 추출"
+
+
 def statistics_plan(text, *, title=""):
     topic = topic_for(text)
     if title and topic in (None, "distribution") and topic_for(title + "\n" + text) == "clt":
         topic = "clt"
-    builders = {"clt": lambda: clt_experiment(), "lln": lambda: running_experiment(text),
+    builders = {"cauchy": cauchy_experiment, "clt": lambda: clt_experiment(), "lln": lambda: running_experiment(text),
                 "monte": lambda: running_experiment(text, monte=True),
                 "distribution": lambda: distribution_experiment(text), "descriptive": lambda: descriptives(text)}
     if topic is None:
@@ -472,7 +538,7 @@ def statistics_plan(text, *, title=""):
     if built is None:
         return None
     chart, narration = built
-    titles = {"clt": "중심극한정리", "lln": "큰 수의 법칙", "monte": "몬테카를로 넓이 추정",
+    titles = {"cauchy": "정규분포와 코시분포", "clt": "중심극한정리", "lln": "큰 수의 법칙", "monte": "몬테카를로 넓이 추정",
               "distribution": "확률분포", "descriptive": "자료의 중심과 산포"}
     spec = {"kind": "statistics", "topic": topic, "title": titles[topic], **chart}
     if topic == "clt" and re.search(r"(?:흰색|하얀)\s*(?:종\s*모양|곡선|기준선)", text):
