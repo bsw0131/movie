@@ -2557,6 +2557,40 @@ def render_attempt(output, scenes, media, seconds, report, *,
             temp_output.unlink(missing_ok=True)
 
 
+def render_series(scripts, destination, report, **settings):
+    """Render one independent episode per UTF-8 text file."""
+    folder = Path(tempfile.mkdtemp(prefix="shorts-series-", dir=destination))
+    entries = []
+    mode = settings["video_format"]
+    for index, source in enumerate(scripts, 1):
+        report(f"일괄 제작 {index}/{len(scripts)} · {source.stem}")
+        try:
+            script = source.read_text(encoding="utf-8-sig").strip()
+            heading, _, body = script.partition("\n")
+            custom_title = re.fullmatch(r"(?:#\s+|제목\s*[:：]\s*)(.+)", heading)
+            title = custom_title[1].strip() if custom_title else source.stem
+            if custom_title:
+                script = body.strip()
+            seconds = estimated_seconds(script)
+            if seconds > FORMAT_LIMITS[mode]:
+                raise ValueError(f"예상 길이가 {seconds}초입니다. 대본을 나누거나 롱폼으로 선택해 주세요.")
+            scenes = read_plan(automatic_plan(script, seconds, mode), seconds)
+            output = folder / f"{index:03d}.mp4"
+
+            def episode_status(status):
+                report(f"일괄 제작 {index}/{len(scripts)} · {source.stem} · {status}")
+
+            render(output, scenes, [], seconds, episode_status, script=script, title=title, **settings)
+        except Exception as error:
+            entries.append((source.name, "", str(error)))
+        else:
+            entries.append((source.name, output.name, ""))
+    summary = folder / "제작 결과.txt"
+    summary.write_text("\n\n".join(f"{name} → {output}" if output else f"{name} · 실패\n{error}"
+                                    for name, output, error in entries), encoding="utf-8-sig")
+    return folder, sum(bool(output) for _, output, _ in entries)
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -2608,6 +2642,8 @@ class App:
         ttk.Button(actions, text="내 영상·사진 선택", command=self.choose_media).pack(side="left")
         self.go = ttk.Button(actions, text="MP4 만들기", command=self.start)
         self.go.pack(side="right")
+        self.series_button = ttk.Button(actions, text="여러 대본 일괄 제작", command=self.start_series)
+        self.series_button.pack(side="right", padx=6)
         self.media_label = ttk.Label(form, text="CC0 · 퍼블릭 도메인 자료와 자체 설명 카드")
         self.media_label.pack(anchor="w", pady=(6, 0))
         options = ttk.Frame(form)
@@ -3265,6 +3301,46 @@ class App:
                 self.root.after(0, done, False, str(error))
             else:
                 self.root.after(0, done, True, status[-1])
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def start_series(self):
+        if self.busy:
+            return
+        paths = filedialog.askopenfilenames(title="대본 TXT 여러 개 선택", filetypes=[("UTF-8 대본", "*.txt")])
+        if not paths:
+            return
+        chosen = filedialog.askdirectory(title="일괄 제작 결과를 저장할 폴더")
+        if not chosen:
+            return
+        scripts = sorted(map(Path, paths), key=lambda path: path.name.casefold())
+        settings = dict(video_format=self.video_format.get(), math_engine=self.math_engine.get(),
+                        motion=self.motion.get(), captions=self.captions.get(), cards=self.cards.get())
+        self.busy = True
+        self.go.config(state="disabled")
+        self.series_button.config(state="disabled")
+
+        def report(status):
+            self.root.after(0, self.status.config, {"text": status})
+
+        def finished():
+            self.busy = False
+            self.go.config(state="normal")
+            self.series_button.config(state="normal")
+
+        def worker():
+            try:
+                folder, count = render_series(scripts, chosen, report, **settings)
+            except Exception as error:
+                report("일괄 제작 오류")
+                self.root.after(0, messagebox.showerror, "일괄 제작 오류", str(error))
+            else:
+                status = f"{len(scripts)}편 중 {count}편 저장"
+                report(status)
+                self.root.after(0, messagebox.showinfo, "일괄 제작 결과",
+                                f"{status}\n{folder}\n자세한 결과는 제작 결과.txt에 있습니다.")
+            finally:
+                self.root.after(0, finished)
 
         threading.Thread(target=worker, daemon=True).start()
 
