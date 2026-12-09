@@ -735,6 +735,7 @@ def render_distribution_comparison(spec, output, horizontal, duration, animate):
     from matplotlib import pyplot as plt, rc_context
     from matplotlib.animation import FFMpegWriter
     from matplotlib.font_manager import FontProperties
+    from matplotlib.patches import Ellipse
     import shutil
 
     ffmpeg = shutil.which("ffmpeg")
@@ -760,6 +761,23 @@ def render_distribution_comparison(spec, output, horizontal, duration, animate):
         dot, = axes.plot([], [], "o", color=color, markersize=4)
         curves.append(line)
         markers.append(dot)
+    density = spec["stages"][0]
+    cutoff = density["tail_cutoff"]
+    tail_artists = []
+    for axes, points, role, probability in zip(panels, density["comparison"], ("sample", "estimate"),
+                                               density["tail_probabilities"]):
+        color = STAT_COLORS[role]
+        for sign in (-1, 1):
+            xs, ys = zip(*[(x, y) for x, y in points if sign*x >= cutoff])
+            tail_artists.append((axes.fill_between(xs, ys, color=color, zorder=2), .52))
+            tail_artists.append((axes.axvline(sign*cutoff, color=color, linestyle=":", linewidth=1.1), .65))
+        x = axes.get_position().x0 + .18
+        tail_artists.append((figure.text(x, .306, f"{probability:.2%}", ha="center", color=color,
+                                         fontproperties=font, fontsize=21, weight="bold"), 1))
+    ring = Ellipse((3.9, .027), 1.9, .071, fill=False, edgecolor=STAT_COLORS["estimate"],
+                   linewidth=2.1, zorder=6, clip_on=False)
+    panels[1].add_patch(ring)
+    tail_artists.append((ring, 1))
     axis_label = figure.text(.525, .355, "", color=GUIDE, ha="center", fontproperties=font, fontsize=13)
     label = figure.text(.525, .311, "", color=FOREGROUND, ha="center", fontproperties=font, fontsize=16)
     starts = spec["step_times"]
@@ -787,7 +805,14 @@ def render_distribution_comparison(spec, output, horizontal, duration, animate):
                     x, y = points[-1]
                     dot.set_data([x], [y])
                     dot.set_visible("comparison_counts" in stage)
-                label.set_text(caption)
+                showing_tails = "tail_cutoff" in stage
+                reveal = 1 if not animate else min(1, max(0, (phase-.12)/.22))
+                for artist, opacity in tail_artists:
+                    artist.set_visible(showing_tails)
+                    artist.set_alpha(reveal*opacity)
+                label.set_text("" if showing_tails and reveal > 0 else caption)
+                axis_label.set_text(f"양쪽 꼬리 확률  ·  |x| ≥ {cutoff}"
+                                    if showing_tails and reveal > 0 else stage["axis"])
                 writer.grab_frame()
     finally:
         plt.close(figure)

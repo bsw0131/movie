@@ -500,8 +500,12 @@ def cauchy_experiment():
             raise ValueError("누적 평균과 최종 계산값이 일치하지 않습니다.")
     if not all(math.isclose(-n*abs(1.25/n), -1.25) for n in (1, 30, total)):
         raise ValueError("코시분포 표본평균의 분포 관계를 확인할 수 없습니다.")
+    cutoff = 3
+    # Two-sided probabilities for the standard normal and standard Cauchy.
+    tail_probabilities = (math.erfc(cutoff/math.sqrt(2)), 2*math.atan(1/cutoff)/math.pi)
     density_stage = {"points": densities[0], "comparison": densities,
-                     "range": ((-5, 5), (0, .45)), "ticks": [(-5, "-5"), (0, "0"), (5, "5")],
+                     "tail_cutoff": cutoff, "tail_probabilities": tail_probabilities,
+                     "range": ((-5, 5), (0, .45)), "ticks": [(-cutoff, "-3"), (0, "0"), (cutoff, "3")],
                      "axis": "뽑힌 숫자", "caption": "두 분포의 확률밀도"}
     trace_stage = {"points": traces[0], "comparison": traces,
                    "range": ((0, 6), (-bound, bound)), "ticks": [(0, "1"), (2, "100"), (4, "1만"), (6, "100만")],

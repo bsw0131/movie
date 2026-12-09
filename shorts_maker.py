@@ -883,7 +883,25 @@ def write_card(path, card, frames, motion, *, heading=None, focus_at=None, step_
                 x, _ = point(panel, value, ymin)
                 text(bottom+45, 31, tick, x=round(x), color=MUTED_LABEL, fade_in=False)
             text(top-54, 48, label, x=(left+right)//2, color=color, fade_in=False)
-        text(bottom+100, 44, stage["axis"], color=MUTED_LABEL, fade_in=False)
+        cutoff = stage.get("tail_cutoff")
+        if cutoff:
+            tail_start = round(frames*.14) if motion else 0
+            if tail_start:
+                text(bottom+100, 41, stage["axis"], color=MUTED_LABEL, end=tail_start, fade_in=False)
+            text(bottom+100, 41, f"양쪽 꼬리 확률  ·  |x| ≥ {cutoff}", start=tail_start, color=MUTED_LABEL)
+            for panel, trace, color, probability in zip(panels, stage["comparison"], colors, stage["tail_probabilities"]):
+                for sign in (-1, 1):
+                    tail = [(x, y) for x, y in trace if sign*x >= cutoff]
+                    fill = [point(panel, tail[0][0], 0), *[point(panel, x, y) for x, y in tail],
+                            point(panel, tail[-1][0], 0)]
+                    draw(polygon(fill), color, start=tail_start, tags=r"lpha&H80&")
+                    dashed(point(panel, sign*cutoff, ymin), point(panel, sign*cutoff, ymax), tail_start)
+                text(bottom+169, 61, f"{probability:.2%}", x=sum(panel)//2, color=color, start=tail_start)
+            ring = [point(panels[1], 3.9+.95*math.cos(i*math.tau/40), .027+.0355*math.sin(i*math.tau/40))
+                    for i in range(41)]
+            draw(pencil_outline(ring, 4), colors[1], start=tail_start)
+        else:
+            text(bottom+100, 44, stage["axis"], color=MUTED_LABEL, fade_in=False)
         steps = min(80, frames) if motion and stage.get("comparison_counts") else 1
         for i in range(steps):
             start, end = i*frames//steps, (i+1)*frames//steps
@@ -896,7 +914,8 @@ def write_card(path, card, frames, motion, *, heading=None, focus_at=None, step_
                 if stage.get("comparison_counts"):
                     x, y = point(panel, *trace[-1])
                     draw(rectangle(x-5, y-5, x+5, y+5), color, start=start, end=end)
-            text(bottom+155, 45, label, start=start, end=end, fade_in=False)
+            if not cutoff:
+                text(bottom+155, 45, label, start=start, end=end, fade_in=False)
     elif variant == "statistics":
         stage = lines["stages"][lines["stage"]]
         xmin, xmax = lines["x"]
